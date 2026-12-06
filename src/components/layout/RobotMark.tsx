@@ -6,8 +6,8 @@ import { cn } from "@/lib/utils";
 /*
  * Animated robot mascot (vector redraw of the brand robot).
  * Idle: gentle float + blink (CSS; off for reduced motion).
- * Tap: opens a small menu — Say hi (waves its right hand), Namaste, Dance —
- * and shows a speech bubble. Joints are rotated with SVG transform attributes
+ * Tap: opens a small menu — Say hi (waves its right hand), Namaste, Dance.
+ * Joints are rotated with SVG transform attributes
  * around explicit pivot points, which behaves the same in every browser.
  *
  * Left/right below are the robot's own: its right arm is on the viewer's left.
@@ -15,7 +15,7 @@ import { cn } from "@/lib/utils";
 
 type Keys = [number, number][]; // [time 0..1, value]
 type Joint = "rS" | "rE" | "lS" | "lE" | "body" | "head";
-type Action = { id: string; label: string; emoji: string; say: string; duration: number; keys: Partial<Record<Joint, Keys>> };
+type Action = { id: string; label: string; emoji: string; duration: number; keys: Partial<Record<Joint, Keys>> };
 
 // Pivot points in SVG units. Positive rotation = clockwise on screen.
 const PIVOT: Record<Joint, readonly [number, number]> = {
@@ -32,7 +32,6 @@ const ACTIONS: Action[] = [
     id: "hi",
     label: "Say hi",
     emoji: "👋",
-    say: "Hi there! 👋",
     duration: 2000,
     keys: {
       rS: [[0, 0], [0.18, 75], [0.84, 75], [1, 0]],
@@ -43,7 +42,6 @@ const ACTIONS: Action[] = [
     id: "namaste",
     label: "Namaste",
     emoji: "🙏",
-    say: "Namaste 🙏",
     duration: 2300,
     keys: {
       rS: [[0, 0], [0.25, -6], [0.78, -6], [1, 0]],
@@ -57,7 +55,6 @@ const ACTIONS: Action[] = [
     id: "dance",
     label: "Dance",
     emoji: "💃",
-    say: "Let's dance! 🎶",
     duration: 2400,
     keys: {
       body: [[0, 0], [0.12, 6], [0.28, -6], [0.44, 6], [0.6, -6], [0.76, 6], [0.9, -3], [1, 0]],
@@ -87,8 +84,6 @@ export function RobotMark({ className, interactive = true }: { className?: strin
   const wrap = useRef<HTMLSpanElement>(null);
   const toggle = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
-  const [bubble, setBubble] = useState<string | null>(null);
-  const bubbleTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
 
   // Close the menu on outside tap or Escape.
   useEffect(() => {
@@ -110,13 +105,9 @@ export function RobotMark({ className, interactive = true }: { className?: strin
     };
   }, [open]);
 
-  useEffect(() => () => clearTimeout(bubbleTimer.current), []);
 
   function play(action: Action) {
     setOpen(false);
-    clearTimeout(bubbleTimer.current);
-    setBubble(action.say);
-    bubbleTimer.current = setTimeout(() => setBubble(null), action.duration + 400);
     if (running.current) return;
     running.current = true;
     let start = -1;
@@ -283,16 +274,6 @@ export function RobotMark({ className, interactive = true }: { className?: strin
           ))}
         </div>
       )}
-
-      <span
-        role="status"
-        className={cn(
-          "pointer-events-none absolute left-1 top-full z-40 mt-2 whitespace-nowrap rounded-xl rounded-tl-sm bg-fg px-3 py-1.5 text-sm font-medium text-bg shadow-lg transition-all duration-300",
-          bubble && !open ? "translate-y-0 opacity-100" : "-translate-y-1 opacity-0",
-        )}
-      >
-        {bubble}
-      </span>
     </span>
   );
 }
