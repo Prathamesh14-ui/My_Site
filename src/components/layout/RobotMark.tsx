@@ -1,25 +1,76 @@
 "use client";
 
-import { useId, useRef } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { cn } from "@/lib/utils";
 
 /*
  * Animated robot mascot (vector redraw of the brand robot).
  * Idle: gentle float + blink (CSS; off for reduced motion).
- * Tap / click / Enter: raises the right arm and waves.
- * The arm is rotated with SVG transform attributes (explicit pivot points),
- * which behaves the same in every browser.
+ * Tap: opens a small menu — Say hi (waves its right hand), Namaste, Dance —
+ * and shows a speech bubble. Joints are rotated with SVG transform attributes
+ * around explicit pivot points, which behaves the same in every browser.
+ *
+ * Left/right below are the robot's own: its right arm is on the viewer's left.
  */
 
-const SHOULDER = [71, 74] as const;
-const ELBOW = [71, 87] as const;
-const DURATION = 1900;
-// [time 0..1, angle in degrees]; negative = raise outward/up
-const SHOULDER_KEYS: [number, number][] = [[0, 0], [0.18, -80], [0.84, -80], [1, 0]];
-const ELBOW_KEYS: [number, number][] = [[0, 0], [0.18, -75], [0.3, -50], [0.42, -100], [0.54, -50], [0.66, -100], [0.84, -75], [1, 0]];
+type Keys = [number, number][]; // [time 0..1, value]
+type Joint = "rS" | "rE" | "lS" | "lE" | "body" | "head";
+type Action = { id: string; label: string; emoji: string; say: string; duration: number; keys: Partial<Record<Joint, Keys>> };
+
+// Pivot points in SVG units. Positive rotation = clockwise on screen.
+const PIVOT: Record<Joint, readonly [number, number]> = {
+  rS: [30, 73], // robot's right shoulder (viewer's left)
+  rE: [30, 87],
+  lS: [70, 73],
+  lE: [70, 87],
+  body: [50, 119], // dance sways around the feet
+  head: [50, 64],
+};
+
+const ACTIONS: Action[] = [
+  {
+    id: "hi",
+    label: "Say hi",
+    emoji: "👋",
+    say: "Hi there! 👋",
+    duration: 2000,
+    keys: {
+      rS: [[0, 0], [0.18, 75], [0.84, 75], [1, 0]],
+      rE: [[0, 0], [0.18, 105], [0.3, 80], [0.42, 125], [0.54, 80], [0.66, 125], [0.84, 105], [1, 0]],
+    },
+  },
+  {
+    id: "namaste",
+    label: "Namaste",
+    emoji: "🙏",
+    say: "Namaste 🙏",
+    duration: 2300,
+    keys: {
+      rS: [[0, 0], [0.25, -6], [0.78, -6], [1, 0]],
+      rE: [[0, 0], [0.25, -130], [0.78, -130], [1, 0]],
+      lS: [[0, 0], [0.25, 6], [0.78, 6], [1, 0]],
+      lE: [[0, 0], [0.25, 130], [0.78, 130], [1, 0]],
+      head: [[0, 0], [0.3, 0], [0.45, 2], [0.65, 2], [0.8, 0], [1, 0]],
+    },
+  },
+  {
+    id: "dance",
+    label: "Dance",
+    emoji: "💃",
+    say: "Let's dance! 🎶",
+    duration: 2400,
+    keys: {
+      body: [[0, 0], [0.12, 6], [0.28, -6], [0.44, 6], [0.6, -6], [0.76, 6], [0.9, -3], [1, 0]],
+      rS: [[0, 0], [0.12, 35], [0.28, -10], [0.44, 35], [0.6, -10], [0.76, 35], [1, 0]],
+      rE: [[0, 0], [0.12, 40], [0.44, 40], [0.76, 40], [1, 0]],
+      lS: [[0, 0], [0.12, 10], [0.28, -35], [0.44, 10], [0.6, -35], [0.76, 10], [1, 0]],
+      lE: [[0, 0], [0.28, -40], [0.6, -40], [1, 0]],
+    },
+  },
+];
 
 const ease = (t: number) => (t < 0.5 ? 2 * t * t : 1 - (-2 * t + 2) ** 2 / 2);
-function at(keys: [number, number][], t: number) {
+function at(keys: Keys, t: number) {
   for (let i = 1; i < keys.length; i++) {
     const [t1, v1] = keys[i];
     const [t0, v0] = keys[i - 1];
@@ -30,18 +81,55 @@ function at(keys: [number, number][], t: number) {
 
 export function RobotMark({ className, interactive = true }: { className?: string; interactive?: boolean }) {
   const uid = useId().replace(/:/g, "");
-  const arm_ = useRef<SVGGElement>(null);
-  const forearm = useRef<SVGGElement>(null);
+  const menuId = `robot-menu-${uid}`;
+  const svgRef = useRef<SVGSVGElement>(null);
   const running = useRef(false);
+  const wrap = useRef<HTMLSpanElement>(null);
+  const toggle = useRef<HTMLButtonElement>(null);
+  const [open, setOpen] = useState(false);
+  const [bubble, setBubble] = useState<string | null>(null);
+  const bubbleTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
 
-  function wave() {
-    if (running.current || !arm_.current || !forearm.current) return;
+  // Close the menu on outside tap or Escape.
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e: PointerEvent) => {
+      if (!wrap.current?.contains(e.target as Node)) setOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setOpen(false);
+        toggle.current?.focus();
+      }
+    };
+    document.addEventListener("pointerdown", onDown);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("pointerdown", onDown);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [open]);
+
+  useEffect(() => () => clearTimeout(bubbleTimer.current), []);
+
+  function play(action: Action) {
+    setOpen(false);
+    clearTimeout(bubbleTimer.current);
+    setBubble(action.say);
+    bubbleTimer.current = setTimeout(() => setBubble(null), action.duration + 400);
+    if (running.current) return;
     running.current = true;
-    const start = performance.now();
+    let start = -1;
     const step = (now: number) => {
-      const t = Math.min(1, (now - start) / DURATION);
-      arm_.current?.setAttribute("transform", `rotate(${at(SHOULDER_KEYS, t).toFixed(2)} ${SHOULDER[0]} ${SHOULDER[1]})`);
-      forearm.current?.setAttribute("transform", `rotate(${at(ELBOW_KEYS, t).toFixed(2)} ${ELBOW[0]} ${ELBOW[1]})`);
+      if (start < 0) start = now;
+      const t = Math.min(1, (now - start) / action.duration);
+      (Object.keys(PIVOT) as Joint[]).forEach((j) => {
+        const el = svgRef.current?.querySelector<SVGGElement>(`[data-joint="${j}"]`);
+        if (!el) return;
+        const v = action.keys[j] ? at(action.keys[j]!, t) : 0;
+        const [cx, cy] = PIVOT[j];
+        el.setAttribute("transform", j === "head" ? `translate(0 ${v.toFixed(2)})` : `rotate(${v.toFixed(2)} ${cx} ${cy})`);
+      });
       if (t < 1) requestAnimationFrame(step);
       else running.current = false;
     };
@@ -49,24 +137,56 @@ export function RobotMark({ className, interactive = true }: { className?: strin
   }
 
   const g = (n: string) => `${n}-${uid}`;
+
+  const arm = (side: "r" | "l") => {
+    const x = side === "r" ? 30 : 70;
+    return (
+      <g data-joint={`${side}S`}>
+        {/* upper arm */}
+        <rect x={x - 4.5} y="73" width="9" height="13" rx="3.5" fill={`url(#${g("purple")})`} stroke="#3b1d86" strokeWidth="0.6" />
+        <g data-joint={`${side}E`}>
+          <circle cx={x} cy="87.5" r="2.6" fill="#1b1730" />
+          {/* forearm cuff */}
+          <rect x={x - 5} y="88.5" width="10" height="10" rx="3" fill={`url(#${g("purple")})`} stroke="#3b1d86" strokeWidth="0.6" />
+          {/* mechanical hand */}
+          <rect x={x - 3.5} y="98" width="7" height="3.6" rx="1.4" fill="#15131f" />
+          <g fill="none" stroke="#2d2a42" strokeWidth="1.6" strokeLinecap="round">
+            <path d={`M${x - 3} 101.5V104.5Q${x - 3} 106.3 ${x - 1.7} 106.8`} />
+            <path d={`M${x} 101.5V106.5`} />
+            <path d={`M${x + 3} 101.5V104.5Q${x + 3} 106.3 ${x + 1.7} 106.8`} />
+          </g>
+        </g>
+        {/* shoulder joint */}
+        <circle cx={x} cy="73" r="3.4" fill="#1b1730" />
+        <circle cx={x} cy="73" r="1.6" fill="#e040fb" opacity="0.85" />
+      </g>
+    );
+  };
+
+  const leg = (x: number) => (
+    <g key={x}>
+      <rect x={x - 4.5} y="95" width="9" height="6" rx="1.5" fill="#24203a" />
+      <rect x={x - 6.5} y="99.5" width="13" height="9" rx="3" fill={`url(#${g("purple")})`} stroke="#3b1d86" strokeWidth="0.6" />
+      <rect x={x - 9.5} y="107" width="19" height="10" rx="4" fill={`url(#${g("purple")})`} stroke="#3b1d86" strokeWidth="0.6" />
+      <rect x={x - 5} y="109.4" width="8" height="1.7" rx="0.85" fill="#e040fb" />
+      <rect x={x - 9.5} y="116" width="19" height="3.6" rx="1.6" fill="#24203a" />
+    </g>
+  );
+
   const svg = (
-    <svg viewBox="6 4 90 132" aria-hidden="true" className={cn("robot block h-full w-auto overflow-visible", className)}>
+    <svg ref={svgRef} viewBox="4 4 92 118" aria-hidden="true" className={cn("robot block h-full w-auto overflow-visible", className)}>
       <defs>
-        <radialGradient id={g("gloss")} cx="0.35" cy="0.28" r="0.9">
-          <stop offset="0" stopColor="#ffffff" />
-          <stop offset="0.55" stopColor="#eceef3" />
-          <stop offset="1" stopColor="#c2c7d1" />
+        <radialGradient id={g("purple")} cx="0.35" cy="0.25" r="0.95">
+          <stop offset="0" stopColor="#c19bff" />
+          <stop offset="0.45" stopColor="#8b46ff" />
+          <stop offset="1" stopColor="#5321c4" />
         </radialGradient>
-        <linearGradient id={g("metal")} x1="0" y1="0" x2="1" y2="1">
-          <stop offset="0" stopColor="#d3d8e0" />
-          <stop offset="1" stopColor="#6f7682" />
-        </linearGradient>
         <linearGradient id={g("visor")} x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0" stopColor="#2b2f36" />
-          <stop offset="1" stopColor="#0d0f12" />
+          <stop offset="0" stopColor="#1b1d2e" />
+          <stop offset="1" stopColor="#05060c" />
         </linearGradient>
         <filter id={g("glow")} x="-60%" y="-60%" width="220%" height="220%">
-          <feGaussianBlur stdDeviation="1.1" result="b" />
+          <feGaussianBlur stdDeviation="1.4" result="b" />
           <feMerge>
             <feMergeNode in="b" />
             <feMergeNode in="SourceGraphic" />
@@ -77,109 +197,102 @@ export function RobotMark({ className, interactive = true }: { className?: strin
         </filter>
       </defs>
 
-      {/* floor shadow (does not float) */}
-      <ellipse cx="50" cy="133" rx="24" ry="2.4" fill="#5b6270" opacity="0.35" filter={`url(#${g("soft")})`} />
+      {/* floor glow (does not move) */}
+      <ellipse cx="50" cy="120.5" rx="24" ry="2.4" fill="#4fc3ff" opacity="0.3" filter={`url(#${g("soft")})`} />
 
-      <g className="robot-float">
-        {/* legs + boots */}
-        {[0, 1].map((i) => {
-          const x = i ? 59 : 41;
-          return (
-            <g key={i}>
-              <rect x={x - 4.5} y="100" width="9" height="7" rx="2" fill={`url(#${g("metal")})`} />
-              <rect x={x - 3.5} y="107" width="7" height="8" rx="1.5" fill="#23262c" />
-              <path
-                d={`M${x - 6} 114H${x + 6}Q${x + 8} 114 ${x + 8} 118V125Q${x + 8} 128 ${x + 5} 128H${x - 6}Q${x - 9} 128 ${x - 8.5} 125Q${x - 8} 118 ${x - 6} 114Z`}
-                fill={`url(#${g("gloss")})`}
-                stroke="#9aa2b1" strokeWidth="0.7"
-              />
-              <rect x={x - 9} y="127" width="18" height="3.6" rx="1.6" fill="#6b717d" />
+      <g data-joint={"body"}>
+        <g className="robot-float">
+          {leg(41)}
+          {leg(59)}
+
+          {/* hips + torso */}
+          <rect x="38" y="88" width="24" height="9" rx="3" fill="#1d1a2c" />
+          <path d="M37 67H63Q68 67 68 72V82Q68 90 60 91H40Q32 90 32 82V72Q32 67 37 67Z" fill={`url(#${g("purple")})`} stroke="#3b1d86" strokeWidth="0.6" />
+          <path d="M33 81.5H67" stroke="#3b1d86" strokeWidth="0.6" />
+          <rect x="43" y="71.5" width="14" height="7" rx="2" fill="#6a33dc" stroke="#2b1566" strokeWidth="0.8" />
+          <circle cx="54.6" cy="76.4" r="0.7" fill="#4fc3ff" />
+
+          {arm("r")}
+          {arm("l")}
+
+          <g data-joint={"head"}>
+            {/* neck glow */}
+            <ellipse cx="50" cy="65.5" rx="6.5" ry="3" fill="#1a1530" />
+            <ellipse cx="50" cy="65" rx="3.5" ry="1.3" fill="#4fc3ff" opacity="0.55" filter={`url(#${g("glow")})`} />
+
+            {/* ear pieces */}
+            <rect x="9.5" y="29" width="7.5" height="21" rx="3.6" fill="#24203a" />
+            <rect x="11" y="31" width="3" height="17" rx="1.5" fill="#e040fb" />
+            <rect x="83" y="29" width="7.5" height="21" rx="3.6" fill="#24203a" />
+            <rect x="86" y="31" width="3" height="17" rx="1.5" fill="#e040fb" />
+
+            {/* helmet */}
+            <path d="M50 6C73 6 86 20 86 37C86 55 74 64 50 64C26 64 14 55 14 37C14 20 27 6 50 6Z" fill={`url(#${g("purple")})`} stroke="#3b1d86" strokeWidth="0.7" />
+            <ellipse cx="33" cy="14.5" rx="9" ry="2.6" fill="#ffffff" opacity="0.35" transform="rotate(-18 33 14.5)" />
+            <rect x="43" y="10.5" width="14" height="3" rx="1.5" fill="#e040fb" filter={`url(#${g("glow")})`} />
+
+            {/* visor */}
+            <rect x="21" y="23" width="58" height="33" rx="14" fill={`url(#${g("visor")})`} stroke="#2b1566" strokeWidth="1.4" />
+            <path d="M27 27.5Q42 25 64 26" stroke="#ffffff" strokeOpacity="0.16" strokeWidth="1.3" fill="none" strokeLinecap="round" />
+            <path d="M28 30L32 35M72 30L68 35" stroke="#7b4ae0" strokeWidth="0.6" />
+            <g className="robot-eyes" filter={`url(#${g("glow")})`}>
+              <circle cx="37" cy="41" r="6" fill="#3fb8ff" />
+              <circle cx="63" cy="41" r="6" fill="#3fb8ff" />
+              <circle cx="37" cy="41" r="3.6" fill="#a8e6ff" />
+              <circle cx="63" cy="41" r="3.6" fill="#a8e6ff" />
             </g>
-          );
-        })}
-
-        {/* neck */}
-        <rect x="44" y="61" width="12" height="9" rx="2" fill="#23262c" />
-        <path d="M44.5 63.5H55.5M44.5 66H55.5M44.5 68.5H55.5" stroke="#4a4f58" strokeWidth="0.8" />
-
-        {/* waist + hips */}
-        <rect x="41" y="86" width="18" height="11" rx="3" fill="#1f2226" />
-        <path d="M41.5 88.5H58.5M41.5 91H58.5M41.5 93.5H58.5" stroke="#454a53" strokeWidth="0.9" />
-        <path d="M40 96H60Q63 96 62.3 99.5Q60.5 105 50 105Q39.5 105 37.7 99.5Q37 96 40 96Z" fill={`url(#${g("gloss")})`} stroke="#9aa2b1" strokeWidth="0.7" />
-
-        {/* torso */}
-        <path d="M36 68H64Q68.5 68 68.5 72.5V80Q68.5 87.5 60 88H40Q31.5 87.5 31.5 80V72.5Q31.5 68 36 68Z" fill={`url(#${g("gloss")})`} stroke="#9aa2b1" strokeWidth="0.7" />
-        <circle cx="60" cy="74" r="2.2" fill="#e9fdfd" stroke="#4fd8d6" strokeWidth="1" />
-
-        {/* arms: left rests, right waves */}
-        {[0, 1].map((i) => {
-          const x = i ? 71 : 29;
-          const arm = (
-            <>
-              <rect x={x - 2.4} y="74" width="4.8" height="11" rx="2.4" fill={`url(#${g("metal")})`} />
-              <g ref={i ? forearm : undefined}>
-                <circle cx={x} cy="87" r="2.8" fill="#23262c" />
-                <rect x={x - 4.6} y="88.5" width="9.2" height="15" rx="4" fill={`url(#${g("gloss")})`} stroke="#9aa2b1" strokeWidth="0.7" />
-                <rect x={x - 3} y="103" width="6" height="3" rx="1" fill="#23262c" />
-                <g fill="none" stroke="#8d94a2" strokeWidth="1.7" strokeLinecap="round">
-                  <path d={`M${x - 3} 106.5V110Q${x - 3} 112 ${x - 1.6} 112.6`} />
-                  <path d={`M${x} 106.5V112`} />
-                  <path d={`M${x + 3} 106.5V110Q${x + 3} 112 ${x + 1.6} 112.6`} />
-                </g>
-              </g>
-              <circle cx={x} cy="73" r="3.6" fill={`url(#${g("metal")})`} />
-              <circle cx={x} cy="73" r="2" fill="none" stroke="#4fd8d6" strokeWidth="0.9" />
-            </>
-          );
-          return i ? (
-            <g key={i} ref={arm_}>
-              {arm}
-            </g>
-          ) : (
-            <g key={i}>{arm}</g>
-          );
-        })}
-
-        {/* antennas */}
-        <path d="M22 31V16M78 31V16" stroke="#7b8290" strokeWidth="1.3" strokeLinecap="round" />
-        <circle cx="22" cy="14.5" r="2.4" fill="#7ff5f2" filter={`url(#${g("glow")})`} />
-        <circle cx="78" cy="14.5" r="2.4" fill="#7ff5f2" filter={`url(#${g("glow")})`} />
-
-        {/* ear pieces */}
-        {[18.5, 81.5].map((cx) => (
-          <g key={cx}>
-            <ellipse cx={cx} cy="41" rx="4.6" ry="9.5" fill={`url(#${g("metal")})`} />
-            <ellipse cx={cx} cy="41" rx="2.2" ry="6.5" fill="none" stroke="#5ff3f0" strokeWidth="1" />
           </g>
-        ))}
-
-        {/* head */}
-        <path d="M50 15C70 15 81 26 81 40C81 55 72 63 50 63C28 63 19 55 19 40C19 26 30 15 50 15Z" fill={`url(#${g("gloss")})`} stroke="#9aa2b1" strokeWidth="0.7" />
-        <path d="M38 16.5C36.4 21 36.3 25 37 28.5M62 16.5C63.6 21 63.7 25 63 28.5M37 28.5Q50 27.3 63 28.5" fill="none" stroke="#c6cbd5" strokeWidth="0.6" />
-        <ellipse cx="34" cy="21" rx="6" ry="2" fill="#ffffff" opacity="0.8" transform="rotate(-20 34 21)" />
-
-        {/* visor + face */}
-        <rect x="25.5" y="30" width="49" height="27" rx="11" fill={`url(#${g("visor")})`} stroke="#8d94a3" strokeWidth="1" />
-        <path d="M30 33.5Q42 31.5 58 32" stroke="#ffffff" strokeOpacity="0.18" strokeWidth="1.2" fill="none" strokeLinecap="round" />
-        <g className="robot-eyes" fill="#7ff5f2" filter={`url(#${g("glow")})`}>
-          <ellipse cx="39.5" cy="42.5" rx="4.4" ry="5.8" />
-          <ellipse cx="60.5" cy="42.5" rx="4.4" ry="5.8" />
         </g>
-        <path d="M46.5 50Q50 52.6 53.5 50" fill="none" stroke="#7ff5f2" strokeWidth="1.3" strokeLinecap="round" filter={`url(#${g("glow")})`} />
       </g>
     </svg>
   );
 
   if (!interactive) return svg;
   return (
-    <button
-      type="button"
-      onClick={wave}
-      aria-label="Say hi to our robot"
-      title="Say hi!"
-      className="h-full shrink-0 cursor-pointer rounded-lg focus-visible:outline-2 focus-visible:outline-offset-2"
-    >
-      {svg}
-    </button>
+    <span ref={wrap} className="relative block h-full">
+      <button
+        ref={toggle}
+        type="button"
+        onClick={() => setOpen((o) => !o)}
+        aria-label="Robot: choose a greeting"
+        aria-expanded={open}
+        aria-controls={menuId}
+        title="Tap me!"
+        className="h-full shrink-0 cursor-pointer rounded-lg focus-visible:outline-2 focus-visible:outline-offset-2"
+      >
+        {svg}
+      </button>
+
+      {open && (
+        <div
+          id={menuId}
+          aria-label="Robot greetings"
+          className="absolute left-0 top-full z-50 mt-2 flex min-w-40 flex-col gap-0.5 rounded-xl border border-line bg-surface p-1.5 text-sm font-medium shadow-[0_12px_32px_-12px_var(--shadow-strong)]"
+        >
+          {ACTIONS.map((a, i) => (
+            <button
+              key={a.id}
+              type="button"
+              autoFocus={i === 0}
+              onClick={() => play(a)}
+              className="flex items-center gap-2.5 rounded-lg px-3 py-2 text-left text-fg hover:bg-ink/[0.06] focus-visible:bg-ink/[0.06] focus-visible:outline-none"
+            >
+              <span aria-hidden="true">{a.emoji}</span>
+              {a.label}
+            </button>
+          ))}
+        </div>
+      )}
+
+      <span
+        role="status"
+        className={cn(
+          "pointer-events-none absolute left-1 top-full z-40 mt-2 whitespace-nowrap rounded-xl rounded-tl-sm bg-fg px-3 py-1.5 text-sm font-medium text-bg shadow-lg transition-all duration-300",
+          bubble && !open ? "translate-y-0 opacity-100" : "-translate-y-1 opacity-0",
+        )}
+      >
+        {bubble}
+      </span>
+    </span>
   );
 }

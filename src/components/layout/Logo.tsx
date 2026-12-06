@@ -30,7 +30,7 @@ export function LogoMark({ className }: { className?: string }) {
 }
 
 export function Logo({ className }: { className?: string }) {
-  // Robot waves when tapped; only the name links to the homepage.
+  // Tapping the robot opens its greeting menu; only the name links to the homepage.
   return (
     <div className={cn("flex items-center gap-2 font-semibold tracking-tight text-fg", className)}>
       <span className="block h-11">
