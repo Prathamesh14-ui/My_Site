@@ -251,3 +251,12 @@
     transition-duration: 0.01ms !important;
   }
 }
+
+/* Robot mascot: idle float + blink (waving is driven in RobotMark.tsx) */
+.robot .robot-float { animation: robot-float 3.2s ease-in-out infinite; }
+.robot .robot-eyes { transform-box: fill-box; transform-origin: center; animation: robot-blink 5.5s ease-in-out infinite; }
+@keyframes robot-float { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-1.6px); } }
+@keyframes robot-blink { 0%, 92%, 100% { transform: scaleY(1); } 95% { transform: scaleY(0.15); } }
+@media (prefers-reduced-motion: reduce) {
+  .robot .robot-float, .robot .robot-eyes { animation: none; }
+}

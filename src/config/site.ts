@@ -19,7 +19,7 @@ export const siteConfig = {
    */
   logo: {
     monogram: "PS",
-    images: { dark: "/logo-dark.svg", light: "/logo-light.svg" } as { dark: string; light: string } | null,
+    images: { dark: "/robot.svg", light: "/robot.svg" } as { dark: string; light: string } | null,
   },
   tagline: "Intelligent AI. Smarter Automation. Digital Growth.",
   positioning:

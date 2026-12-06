@@ -2,6 +2,7 @@ import Link from "next/link";
 import Image from "next/image";
 import { siteConfig } from "@/config/site";
 import { cn } from "@/lib/utils";
+import { RobotMark } from "./RobotMark";
 
 export function LogoMark({ className }: { className?: string }) {
   const images = siteConfig.logo.images;
@@ -29,10 +30,15 @@ export function LogoMark({ className }: { className?: string }) {
 }
 
 export function Logo({ className }: { className?: string }) {
+  // Robot waves when tapped; only the name links to the homepage.
   return (
-    <Link href="/" className={cn("flex items-center gap-2.5 font-semibold tracking-tight text-fg", className)} aria-label={`${siteConfig.name} — home`}>
-      <LogoMark />
-      <span className="whitespace-nowrap text-[0.95rem]">{siteConfig.name}</span>
-    </Link>
+    <div className={cn("flex items-center gap-2 font-semibold tracking-tight text-fg", className)}>
+      <span className="block h-11">
+        <RobotMark />
+      </span>
+      <Link href="/" className="whitespace-nowrap text-[0.95rem] hover:text-primary-bright" aria-label={`${siteConfig.name} — home`}>
+        {siteConfig.name}
+      </Link>
+    </div>
   );
 }
