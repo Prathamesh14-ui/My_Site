@@ -30,7 +30,7 @@ export default async function OpengraphImage() {
       >
         <div style={{ display: "flex", alignItems: "center", gap: 18 }}>
           {logo ? (
-            <img src={logo} width={64} height={83} alt="" />
+            <img src={logo} width={57} height={83} alt="" />
           ) : (
             <div
               style={{
